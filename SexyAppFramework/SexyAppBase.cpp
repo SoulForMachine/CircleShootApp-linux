@@ -5909,10 +5909,19 @@ void SexyAppBase::AddMemoryImage(MemoryImage* theMemoryImage)
 
 void SexyAppBase::RemoveMemoryImage(MemoryImage* theMemoryImage)
 {
-	AutoCrit anAutoCrit(mGLInterface->mCritSect);
-	MemoryImageSet::iterator anItr = mMemoryImageSet.find(theMemoryImage);
-	if (anItr != mMemoryImageSet.end())
-		mMemoryImageSet.erase(anItr);
+	if (mGLInterface != NULL)
+	{
+		AutoCrit anAutoCrit(mGLInterface->mCritSect);
+		MemoryImageSet::iterator anItr = mMemoryImageSet.find(theMemoryImage);
+		if (anItr != mMemoryImageSet.end())
+			mMemoryImageSet.erase(anItr);
+	}
+	else
+	{
+		MemoryImageSet::iterator anItr = mMemoryImageSet.find(theMemoryImage);
+		if (anItr != mMemoryImageSet.end())
+			mMemoryImageSet.erase(anItr);
+	}
 
 	Remove3DData(theMemoryImage);
 }

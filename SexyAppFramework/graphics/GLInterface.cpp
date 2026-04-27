@@ -28,6 +28,60 @@ static bool gLinearFilter = false;
 static GLVertex* gVertices;
 static int gNumVertices;
 static GLenum gVertexMode;
+static CritSect gPendingTextureDeleteCrit;
+static std::vector<GLuint> gPendingTextureDeletes;
+static CritSect gPendingTextureDataDeleteCrit;
+static std::vector<TextureData*> gPendingTextureDataDeletes;
+
+static void QueueTextureDelete(GLuint texture)
+{
+	if (texture == 0)
+		return;
+
+	AutoCrit anAutoCrit(gPendingTextureDeleteCrit);
+	gPendingTextureDeletes.push_back(texture);
+}
+
+static void FlushPendingTextureDeletes()
+{
+	if (SDL_GL_GetCurrentContext() == NULL)
+		return;
+
+	std::vector<GLuint> aPendingDeletes;
+	{
+		AutoCrit anAutoCrit(gPendingTextureDeleteCrit);
+		if (gPendingTextureDeletes.empty())
+			return;
+
+		aPendingDeletes.swap(gPendingTextureDeletes);
+	}
+
+	glDeleteTextures((GLsizei)aPendingDeletes.size(), &aPendingDeletes[0]);
+}
+
+static void QueueTextureDataDelete(TextureData* data)
+{
+	if (data == NULL)
+		return;
+
+	AutoCrit anAutoCrit(gPendingTextureDataDeleteCrit);
+	gPendingTextureDataDeletes.push_back(data);
+}
+
+static void FlushPendingTextureDataDeletes()
+{
+	std::vector<TextureData*> aPendingDeletes;
+	{
+		AutoCrit anAutoCrit(gPendingTextureDataDeleteCrit);
+		if (gPendingTextureDataDeletes.empty())
+			return;
+
+		aPendingDeletes.swap(gPendingTextureDataDeletes);
+	}
+
+	for (int i = 0; i < (int)aPendingDeletes.size(); i++)
+		delete aPendingDeletes[i];
+}
 
 static void GfxBegin(GLenum vertexMode)
 {
@@ -500,8 +554,16 @@ void TextureData::ReleaseTextures()
 {
 	for(int i=0; i<(int)mTextures.size(); i++)
 	{
-		GLuint* aSurface = &mTextures[i].mTexture;
-		glDeleteTextures(1, aSurface);
+		GLuint aTexture = mTextures[i].mTexture;
+		if (aTexture == 0)
+			continue;
+
+		if (SDL_GL_GetCurrentContext() != NULL)
+			glDeleteTextures(1, &aTexture);
+		else
+			QueueTextureDelete(aTexture);
+
+		mTextures[i].mTexture = 0;
 	}
 
 	mTextures.clear();
@@ -555,6 +617,14 @@ void TextureData::CreateTextureDimensions(MemoryImage *theImage)
 	// Allocate texture array
 	mTexVecWidth = (aWidth + mTexPieceWidth - 1) / mTexPieceWidth;
 	mTexVecHeight = (aHeight + mTexPieceHeight - 1) / mTexPieceHeight;
+	if (mTexVecWidth <= 0 || mTexVecHeight <= 0)
+	{
+		mTextures.clear();
+		mMaxTotalU = 0;
+		mMaxTotalV = 0;
+		return;
+	}
+
 	mTextures.resize(mTexVecWidth * mTexVecHeight);
 
 	// Assign inner pieces
@@ -643,6 +713,15 @@ void TextureData::CreateTextures(MemoryImage *theImage)
 		mPixelFormat = aFormat;
 		mImageFlags = theImage->mD3DFlags;
 		CreateTextureDimensions(theImage);
+		if (mTextures.empty())
+		{
+			mWidth = theImage->mWidth;
+			mHeight = theImage->mHeight;
+			mBitsChangedCount = theImage->mBitsChangedCount;
+			mPixelFormat = PixelFormat_Unknown;
+			return;
+		}
+
 		createTextures = true;
 	}
 
@@ -1200,6 +1279,8 @@ GLInterface::GLInterface(SexyAppBase* theApp)
 
 GLInterface::~GLInterface()
 {
+	FlushPendingTextureDataDeletes();
+	FlushPendingTextureDeletes();
 	Flush();
 
 	ImageSet::iterator anItr;
@@ -1209,6 +1290,9 @@ GLInterface::~GLInterface()
 		delete (TextureData*)anImage->mD3DData;
 		anImage->mD3DData = NULL;
 	}
+
+	FlushPendingTextureDataDeletes();
+	FlushPendingTextureDeletes();
 
 	delete[] gVertices;
 }
@@ -1243,14 +1327,18 @@ void GLInterface::RemoveGLImage(GLImage* theGLImage)
 
 void GLInterface::Remove3DData(MemoryImage* theImage)
 {
-	if (theImage->mD3DData != NULL)
+	TextureData* aData = NULL;
 	{
-		delete (TextureData*)theImage->mD3DData;
-		theImage->mD3DData = NULL;
-
 		AutoCrit aCrit(mCritSect); // Make images thread safe
+		if (theImage->mD3DData == NULL)
+			return;
+
+		aData = (TextureData*)theImage->mD3DData;
+		theImage->mD3DData = NULL;
 		mImageSet.erase(theImage);
 	}
+
+	QueueTextureDataDelete(aData);
 }
 
 GLImage* GLInterface::GetScreenImage()
@@ -1373,6 +1461,13 @@ void GLInterface::SetCursorPos(int theCursorX, int theCursorY)
 
 bool GLInterface::PreDraw()
 {
+	// Don't perform GL operations from non-primary threads (worker/loading threads)
+	if (mApp != NULL && mApp->mPrimaryThreadId != NULL && ((void*)pthread_self() != mApp->mPrimaryThreadId))
+		return false;
+
+	FlushPendingTextureDataDeletes();
+	FlushPendingTextureDeletes();
+
 	gLinearFilter = false;
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
