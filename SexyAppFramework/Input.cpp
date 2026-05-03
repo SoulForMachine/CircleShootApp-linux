@@ -37,6 +37,7 @@ bool SexyAppBase::ProcessDeferredMessages(bool singleMessage)
 			case SDL_WINDOWEVENT:
 				switch(event.window.event)
 				{
+					case SDL_WINDOWEVENT_SIZE_CHANGED:
 					case SDL_WINDOWEVENT_RESIZED:
 						mGLInterface->UpdateViewport();
 						mWidgetManager->Resize(mScreenBounds, mGLInterface->mPresentationRect);

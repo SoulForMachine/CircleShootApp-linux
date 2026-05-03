@@ -4556,6 +4556,7 @@ int SexyAppBase::InitGLInterface()
 	PreGLInterfaceInitHook();
 	DeleteNativeImageData();
 	int aResult = mGLInterface->Init(mIsPhysWindowed);
+	mGLInterface->UpdateViewport();
 	DemoSyncRefreshRate();
 	if (aResult)
 	{

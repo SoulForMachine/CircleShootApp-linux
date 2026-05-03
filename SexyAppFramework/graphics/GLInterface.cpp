@@ -1376,6 +1376,16 @@ void GLInterface::UpdateViewport()
 	glViewport(viewport_x, viewport_y, viewport_width, viewport_height);
 	mPresentationRect = Rect( viewport_x, viewport_y, viewport_width, viewport_height );
 
+	if (viewport_width > 0 && viewport_height > 0)
+	{
+		SDL_Rect aMouseRect = { viewport_x, viewport_y, viewport_width, viewport_height };
+		SDL_SetWindowMouseRect((SDL_Window*)mApp->mWindow, &aMouseRect);
+	}
+	else
+	{
+		SDL_SetWindowMouseRect((SDL_Window*)mApp->mWindow, NULL);
+	}
+
 	glClear(GL_COLOR_BUFFER_BIT);
 	Flush();
 }
